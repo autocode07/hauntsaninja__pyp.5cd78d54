@@ -591,12 +591,6 @@ def unparse(tree: ast.AST, short_fallback: bool = False) -> str:
     """Returns Python code equivalent to executing ``tree``."""
     if sys.version_info >= (3, 9):
         return ast.unparse(tree)
-    try:
-        import astunparse  # type: ignore
-
-        return cast(str, astunparse.unparse(tree))
-    except ImportError:
-        pass
     return (
         fallback_unparse(tree)
         if not short_fallback
