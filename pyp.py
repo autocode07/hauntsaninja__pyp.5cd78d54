@@ -66,9 +66,7 @@ class NameFinder(ast.NodeVisitor):
 
     def flexible_visit(self, value: Any) -> None:
         if isinstance(value, list):
-            for item in value:
-                if isinstance(item, ast.AST):
-                    self.visit(item)
+            pass
         elif isinstance(value, ast.AST):
             self.visit(value)
 
