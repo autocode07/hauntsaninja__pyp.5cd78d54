@@ -293,6 +293,12 @@ class PypTransform:
 
     """
 
+    def get_valid_name_in_top_scope(self, name: str) -> str:
+        """Return a name related to ``name`` that does not conflict with existing definitions."""
+        while name in self.defined or name in self.undefined:
+            name += "_"
+        return name
+
     def __init__(
         self,
         before: List[str],
@@ -328,61 +334,53 @@ class PypTransform:
         # The print statement ``build_output`` will add, if it determines it needs to.
         self.implicit_print: Optional[ast.Call] = None
 
-    def build_missing_config(self) -> None:
-        """Modifies the AST to define undefined names defined in config."""
-        config_definitions: Set[str] = set()
-        attempt_to_define = set(self.undefined)
-        while attempt_to_define:
-            can_define = attempt_to_define & set(self.config.name_to_def)
-            # The things we can define might in turn require some definitions, so update the things
-            # we need to attempt to define and loop
-            attempt_to_define = set()
-            for name in can_define:
-                config_definitions.update(self.config.def_to_names[self.config.name_to_def[name]])
-                attempt_to_define.update(self.config.requires[self.config.name_to_def[name]])
-            # We don't need to attempt to define things we've already decided we need to define
-            attempt_to_define -= config_definitions
+    def build_missing_imports(self) -> None:
+        """Modifies the AST to import undefined names."""
+        self.undefined -= set(dir(__import__("builtins")))
 
-        config_indices = {self.config.name_to_def[name] for name in config_definitions}
+        # Optimisation: we will almost always define sys and pypprint. However, in order for us to
+        # get to `import sys`, we'll need to examine our wildcard imports, which in the presence
+        # of config, could be slow.
+        if "pypprint" in self.undefined:
+            pypprint_def = (
+                inspect.getsource(pypprint) if self.define_pypprint else "from pyp import pypprint"
+            )
+            self.before_tree.body = ast.parse(pypprint_def).body + self.before_tree.body
+            self.undefined.remove("pypprint")
+        if "sys" in self.undefined:
+            self.before_tree.body = ast.parse("import sys").body + self.before_tree.body
+            self.undefined.remove("sys")
+        # Now short circuit if we can
+        if not self.undefined:
+            return
 
-        # Run basically the same thing in reverse to see which dependencies stem from magic vars
-        before_config_indices = set(config_indices)
-        derived_magic_indices = {
-            i for i in config_indices if any(map(is_magic_var, self.config.requires[i]))
-        }
-        derived_magic_names = set()
+        def get_names_in_module(module: str) -> Any:
+            try:
+                mod = importlib.import_module(module)
+            except ImportError as e:
+                raise PypError(
+                    f"Config contains wildcard import from {module}, but {module} failed to import"
+                ) from e
+            return getattr(mod, "__all__", (n for n in dir(mod) if not n.startswith("_")))
 
-        while derived_magic_indices:
-            before_config_indices -= derived_magic_indices
-            derived_magic_names |= {
-                name for i in derived_magic_indices for name in self.config.def_to_names[i]
-            }
-            derived_magic_indices = {
-                i for i in before_config_indices if self.config.requires[i] & derived_magic_names
-            }
-        magic_config_indices = config_indices - before_config_indices
+        subimports = {"Path": "pathlib", "pp": "pprint"}
+        wildcard_imports = (
+            ["itertools", "math", "collections"]
+            + self.config.wildcard_imports
+            + self.wildcard_imports
+        )
+        subimports.update(
+            {name: module for module in wildcard_imports for name in get_names_in_module(module)}
+        )
 
-        before_config_defs = [self.config.parts[i] for i in sorted(before_config_indices)]
-        magic_config_defs = [self.config.parts[i] for i in sorted(magic_config_indices)]
+        def get_import_for_name(name: str) -> str:
+            if name in subimports:
+                return f"from {subimports[name]} import {name}"
+            return f"import {name}"
 
-        self.before_tree.body = before_config_defs + self.before_tree.body
-        self.tree.body = magic_config_defs + self.tree.body
-
-        for i in config_indices:
-            self.undefined.update(self.config.requires[i])
-        self.defined |= config_definitions
-        self.undefined -= config_definitions
-
-    def define(self, name: str) -> None:
-        """Defines a name."""
-        self.defined.add(name)
-        self.undefined.discard(name)
-
-    def get_valid_name_in_top_scope(self, name: str) -> str:
-        """Return a name related to ``name`` that does not conflict with existing definitions."""
-        while name in self.defined or name in self.undefined:
-            name += "_"
-        return name
+        self.before_tree.body = [
+            ast.parse(stmt).body[0] for stmt in sorted(map(get_import_for_name, self.undefined))
+        ] + self.before_tree.body
 
     def build_output(self) -> None:
         """Ensures that the AST prints something.
@@ -455,6 +453,76 @@ class PypTransform:
             # Make sure we import it later
             self.undefined.add("pypprint")
 
+    def build(self) -> ast.Module:
+        """Returns a transformed AST."""
+        self.build_missing_config()
+        self.build_output()
+        self.build_input()
+        self.build_missing_imports()
+
+        ret = ast.parse("")
+        ret.body = self.before_tree.body + self.tree.body + self.after_tree.body
+        # Add fake line numbers to the nodes, so we can generate a traceback on error
+        i = 0
+        for node in dfs_walk(ret):
+            if isinstance(node, ast.stmt):
+                i += 1
+            node.lineno = i
+            if sys.version_info >= (3, 8):
+                node.end_lineno = i
+
+        return ast.fix_missing_locations(ret)
+
+    def build_missing_config(self) -> None:
+        """Modifies the AST to define undefined names defined in config."""
+        config_definitions: Set[str] = set()
+        attempt_to_define = set(self.undefined)
+        while attempt_to_define:
+            can_define = attempt_to_define & set(self.config.name_to_def)
+            # The things we can define might in turn require some definitions, so update the things
+            # we need to attempt to define and loop
+            attempt_to_define = set()
+            for name in can_define:
+                config_definitions.update(self.config.def_to_names[self.config.name_to_def[name]])
+                attempt_to_define.update(self.config.requires[self.config.name_to_def[name]])
+            # We don't need to attempt to define things we've already decided we need to define
+            attempt_to_define -= config_definitions
+
+        config_indices = {self.config.name_to_def[name] for name in config_definitions}
+
+        # Run basically the same thing in reverse to see which dependencies stem from magic vars
+        before_config_indices = set(config_indices)
+        derived_magic_indices = {
+            i for i in config_indices if any(map(is_magic_var, self.config.requires[i]))
+        }
+        derived_magic_names = set()
+
+        while derived_magic_indices:
+            before_config_indices -= derived_magic_indices
+            derived_magic_names |= {
+                name for i in derived_magic_indices for name in self.config.def_to_names[i]
+            }
+            derived_magic_indices = {
+                i for i in before_config_indices if self.config.requires[i] & derived_magic_names
+            }
+        magic_config_indices = config_indices - before_config_indices
+
+        before_config_defs = [self.config.parts[i] for i in sorted(before_config_indices)]
+        magic_config_defs = [self.config.parts[i] for i in sorted(magic_config_indices)]
+
+        self.before_tree.body = before_config_defs + self.before_tree.body
+        self.tree.body = magic_config_defs + self.tree.body
+
+        for i in config_indices:
+            self.undefined.update(self.config.requires[i])
+        self.defined |= config_definitions
+        self.undefined -= config_definitions
+
+    def define(self, name: str) -> None:
+        """Defines a name."""
+        self.defined.add(name)
+        self.undefined.discard(name)
+
     def build_input(self) -> None:
         """Modifies the AST to use input from stdin.
 
@@ -517,74 +585,6 @@ class PypTransform:
             )
             self.tree.body = no_pipe_assertion.body + self.tree.body
             self.use_pypprint_for_implicit_print()
-
-    def build_missing_imports(self) -> None:
-        """Modifies the AST to import undefined names."""
-        self.undefined -= set(dir(__import__("builtins")))
-
-        # Optimisation: we will almost always define sys and pypprint. However, in order for us to
-        # get to `import sys`, we'll need to examine our wildcard imports, which in the presence
-        # of config, could be slow.
-        if "pypprint" in self.undefined:
-            pypprint_def = (
-                inspect.getsource(pypprint) if self.define_pypprint else "from pyp import pypprint"
-            )
-            self.before_tree.body = ast.parse(pypprint_def).body + self.before_tree.body
-            self.undefined.remove("pypprint")
-        if "sys" in self.undefined:
-            self.before_tree.body = ast.parse("import sys").body + self.before_tree.body
-            self.undefined.remove("sys")
-        # Now short circuit if we can
-        if not self.undefined:
-            return
-
-        def get_names_in_module(module: str) -> Any:
-            try:
-                mod = importlib.import_module(module)
-            except ImportError as e:
-                raise PypError(
-                    f"Config contains wildcard import from {module}, but {module} failed to import"
-                ) from e
-            return getattr(mod, "__all__", (n for n in dir(mod) if not n.startswith("_")))
-
-        subimports = {"Path": "pathlib", "pp": "pprint"}
-        wildcard_imports = (
-            ["itertools", "math", "collections"]
-            + self.config.wildcard_imports
-            + self.wildcard_imports
-        )
-        subimports.update(
-            {name: module for module in wildcard_imports for name in get_names_in_module(module)}
-        )
-
-        def get_import_for_name(name: str) -> str:
-            if name in subimports:
-                return f"from {subimports[name]} import {name}"
-            return f"import {name}"
-
-        self.before_tree.body = [
-            ast.parse(stmt).body[0] for stmt in sorted(map(get_import_for_name, self.undefined))
-        ] + self.before_tree.body
-
-    def build(self) -> ast.Module:
-        """Returns a transformed AST."""
-        self.build_missing_config()
-        self.build_output()
-        self.build_input()
-        self.build_missing_imports()
-
-        ret = ast.parse("")
-        ret.body = self.before_tree.body + self.tree.body + self.after_tree.body
-        # Add fake line numbers to the nodes, so we can generate a traceback on error
-        i = 0
-        for node in dfs_walk(ret):
-            if isinstance(node, ast.stmt):
-                i += 1
-            node.lineno = i
-            if sys.version_info >= (3, 8):
-                node.end_lineno = i
-
-        return ast.fix_missing_locations(ret)
 
 
 def unparse(tree: ast.AST, short_fallback: bool = False) -> str:
