@@ -503,9 +503,9 @@ class PypTransform:
             self.define(input_var)
 
             if input_var == "stdin":
-                input_assign = ast.parse(f"{input_var} = sys.stdin")
-            else:
                 input_assign = ast.parse(f"{input_var} = [x.rstrip('\\n') for x in sys.stdin]")
+            else:
+                input_assign = ast.parse(f"{input_var} = sys.stdin")
 
             self.tree.body = input_assign.body + self.tree.body
             self.use_pypprint_for_implicit_print()
