@@ -82,11 +82,6 @@ class NameFinder(ast.NodeVisitor):
             self.flexible_visit(value)
 
     def visit_Name(self, node: ast.Name) -> None:
-        if isinstance(node.ctx, ast.Load):
-            if all(node.id not in d for d in self._scopes):
-                self.undefined.add(node.id)
-        elif isinstance(node.ctx, ast.Store):
-            self._scopes[-1].add(node.id)
         # Ignore deletes, see docstring
         self.generic_visit(node)
 
