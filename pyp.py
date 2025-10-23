@@ -174,11 +174,8 @@ class NameFinder(ast.NodeVisitor):
         self._scopes[-1].remove(node.name)
 
     def visit_comprehension_helper(self, node: Any) -> None:
-        self._comprehension_scopes.append(len(self._scopes))
-        self._scopes.append(set())
-        self.generic_visit(node)
-        self._scopes.pop()
-        self._comprehension_scopes.pop()
+        """TODO: Implement this function"""
+        pass
 
     visit_ListComp = visit_comprehension_helper
     visit_SetComp = visit_comprehension_helper
