@@ -395,46 +395,8 @@ class PypTransform:
             return
 
         def inner(body: List[ast.stmt], use_pypprint: bool = False) -> bool:
-            if not body:
-                return False
-            if isinstance(body[-1], ast.Pass):
-                del body[-1]
-                return True
-            if not isinstance(body[-1], ast.Expr):
-                if (
-                    # If the last thing in the tree is a statement that has a body
-                    hasattr(body[-1], "body")
-                    # and doesn't have an orelse, since users could expect the print in that branch
-                    and not getattr(body[-1], "orelse", [])
-                    # and doesn't enter a new scope
-                    and not isinstance(
-                        body[-1], (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
-                    )
-                ):
-                    # ...then recursively look for a standalone expression
-                    return inner(body[-1].body, use_pypprint)  # type: ignore
-                return False
-
-            if isinstance(body[-1].value, ast.Name):
-                output = body[-1].value.id
-                body.pop()
-            else:
-                output = self.get_valid_name_in_top_scope("output")
-                self.define(output)
-                body[-1] = ast.Assign(
-                    targets=[ast.Name(id=output, ctx=ast.Store())], value=body[-1].value
-                )
-
-            print_fn = "print"
-            if use_pypprint:
-                print_fn = "pypprint"
-                self.undefined.add("pypprint")
-
-            if_print = ast.parse(f"if {output} is not None: {print_fn}({output})").body[0]
-            body.append(if_print)
-
-            self.implicit_print = if_print.body[0].value  # type: ignore
-            return True
+            """TODO: Implement this function"""
+            pass
 
         # First attempt to add a print to self.after_tree, then to self.tree
         # We use pypprint in self.after_tree and print in self.tree, although the latter is
