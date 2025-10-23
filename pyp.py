@@ -667,7 +667,7 @@ def run_pyp(args: argparse.Namespace) -> None:
                 "\n\nNote pyp treats undefined names as modules to automatically import. "
                 "Perhaps you forgot to define something or PYP_CONFIG_PATH is set incorrectly?"
             )
-        if args.before and isinstance(e, NameError):
+        if isinstance(e, NameError) and args.before:
             var = str(e)
             var = var[var.find("'") + 1 : var.rfind("'")]
             if var in ("lines", "stdin"):
