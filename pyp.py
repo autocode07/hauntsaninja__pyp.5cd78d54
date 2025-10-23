@@ -112,7 +112,6 @@ class NameFinder(ast.NodeVisitor):
         scope_index = len(self._scopes) - 1
         comp_index = len(self._comprehension_scopes) - 1
         while comp_index >= 0 and scope_index == self._comprehension_scopes[comp_index]:
-            scope_index -= 1
             comp_index -= 1
         self._scopes[scope_index].add(node.target.id)
 
