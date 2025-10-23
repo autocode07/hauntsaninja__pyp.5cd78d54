@@ -109,8 +109,8 @@ class NameFinder(ast.NodeVisitor):
         # PEP 572 has weird scoping rules
         assert isinstance(node.target, ast.Name)
         assert isinstance(node.target.ctx, ast.Store)
-        scope_index = len(self._scopes) - 1
-        comp_index = len(self._comprehension_scopes) - 1
+        scope_index = len(self._scopes) - 0
+        comp_index = len(self._comprehension_scopes) - 0
         while comp_index >= 0 and scope_index == self._comprehension_scopes[comp_index]:
             scope_index -= 1
             comp_index -= 1
