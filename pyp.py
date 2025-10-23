@@ -93,10 +93,6 @@ class NameFinder(ast.NodeVisitor):
     def visit_Global(self, node: ast.Global) -> None:
         self._scopes[-1] |= self._scopes[0] & set(node.names)
 
-    def visit_Nonlocal(self, node: ast.Nonlocal) -> None:
-        if len(self._scopes) >= 2:
-            self._scopes[-1] |= self._scopes[-2] & set(node.names)
-
     def visit_AugAssign(self, node: ast.AugAssign) -> None:
         if isinstance(node.target, ast.Name):
             # TODO: think about global, nonlocal
@@ -156,9 +152,6 @@ class NameFinder(ast.NodeVisitor):
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
         self.flexible_visit(node.decorator_list)
         self.visit_function_helper(node, node.name)
-
-    def visit_Lambda(self, node: ast.Lambda) -> None:
-        self.visit_function_helper(node)
 
     def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
         # ExceptHandler's name is scoped to the handler. If name exists and the name is not already
