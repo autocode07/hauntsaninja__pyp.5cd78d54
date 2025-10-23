@@ -39,7 +39,7 @@ def pypprint(*args, **kwargs):  # type: ignore
         print(x, **kwargs)
 
 
-class NameFinder(ast.NodeVisitor):
+class NameFinder():
     """Finds undefined names, top-level defined names and wildcard imports in the given AST.
 
     A top-level defined name is any name that is stored to in the top-level scopes of ``trees``.
